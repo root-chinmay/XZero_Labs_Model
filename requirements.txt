@@ -9,6 +9,7 @@ scikit-learn>=1.2.0
 idna>=3.4
 dnspython>=2.3.0
 pyyaml>=6.0
+requests>=2.31.0
 
 # Testing & Quality
 pytest>=7.2.0

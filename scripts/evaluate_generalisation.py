@@ -8,9 +8,10 @@ from sklearn.tree import DecisionTreeClassifier
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, roc_auc_score, average_precision_score
 
 sys.path.insert(0, os.path.abspath("."))
+from feature_extractor.normalizer import normalize_for_extraction
 from src.data.loader import load_and_validate_dataset
 from src.data.splitting import create_random_stratified_split, create_domain_disjoint_split
-from src.features.url_features import extract_url_vector
+from src.features.url_features import extract_69_model_vector
 from src.uncertainty.out_of_distribution import OODDetector
 
 def evaluate_zero_day_generalisation(csv_path: str = "data/raw/dataset.csv", sample_size: int = 12000):
@@ -32,9 +33,10 @@ def evaluate_zero_day_generalisation(csv_path: str = "data/raw/dataset.csv", sam
 
     print(f"Sampled {len(df_eval):,} URLs across {df_eval['registered_domain'].nunique():,} unique domains.")
 
-    print("Extracting features in parallel...")
+    print("Extracting 69 features in parallel via feature_extractor...")
+    eval_urls = [normalize_for_extraction(u) for u in df_eval["url"].tolist()]
     with ProcessPoolExecutor() as executor:
-        X_all = np.array(list(executor.map(extract_url_vector, df_eval["canonical_url"].tolist(), chunksize=400)), dtype=np.float32)
+        X_all = np.array(list(executor.map(extract_69_model_vector, eval_urls, chunksize=400)), dtype=np.float32)
 
     df_eval["feat_idx"] = np.arange(len(df_eval))
 

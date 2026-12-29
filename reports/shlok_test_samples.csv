@@ -1,0 +1,8 @@
+url,expanded_url,status,output_label,http_status,hop_count,passed_to_model,features_extracted,reason
+https://bit.ly/3xyz,https://bit.ly/3xyz,blocked_security,ready_for_model,,0,False,0,Blocked non-public resolved IP: 64:ff9b::43c7:f80a
+https://www.rmit.edu.au/,https://www.rmit.edu.au/,blocked_security,ready_for_model,,0,False,0,Blocked non-public resolved IP: 64:ff9b::36ce:d6a7
+https://httpbin.org/redirect-to?url=https%3A%2F%2Fexample.com%2F,https://example.com/,active,ready_for_model,200,1,True,69,HTTP 200 (active)
+https://httpbin.org/status/404,https://httpbin.org/status/404,expired,expired,404,0,False,0,HTTP 404 (expired/not found)
+https://httpbin.org/status/410,https://httpbin.org/status/410,expired,expired,410,0,False,0,HTTP 410 (expired/not found)
+https://nonexistent-expired-domain-99887766.invalid/login,https://nonexistent-expired-domain-99887766.invalid/login,expired,expired,,0,False,0,DNS resolution failed: [Errno 11001] getaddrinfo failed
+https://www.python.org/,https://www.python.org/,active,ready_for_model,200,0,True,69,HTTP 200 (active)

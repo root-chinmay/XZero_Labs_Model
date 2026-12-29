@@ -6,7 +6,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.abspath("."))
 from src.models.inference_engine import MobiURLGuardInferenceEngine
-from src.features.url_features import extract_url_vector, FEATURE_NAMES
+from src.features.url_features import extract_69_model_vector
 from src.models.student_model import LightweightTreeInterpreter
 
 def benchmark_mobile_performance(test_urls_path: str = "data/raw/dataset.csv", n_benchmark: int = 2000):
@@ -46,7 +46,7 @@ def benchmark_mobile_performance(test_urls_path: str = "data/raw/dataset.csv", n
     student_dict = json.load(open(student_json_path))
     interpreter = LightweightTreeInterpreter(student_dict)
 
-    dummy_vecs = [extract_url_vector(u) for u in test_urls[:500]]
+    dummy_vecs = [extract_69_model_vector(u) for u in test_urls[:500]]
     tree_latencies = []
     for vec in dummy_vecs:
         t0 = time.perf_counter()

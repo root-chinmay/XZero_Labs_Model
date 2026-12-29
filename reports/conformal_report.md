@@ -1,7 +1,7 @@
 # Conformal Prediction & Uncertainty Quantification Report (Research Gap 6)
 
 **Objective**: Provide mathematically guaranteed prediction sets with finite-sample coverage (1 - alpha).  
-**Method**: Split Conformal Prediction with quantile correction on held-out calibration partition.  
+**Method**: Split Conformal Prediction with quantile correction on held-out calibration partition (69-feature student model).  
 
 ---
 
@@ -9,9 +9,9 @@
 
 | Nominal Confidence (1 - alpha) | Empirical Coverage on Test | Average Set Size | Uncertainty Rate ({Legitimate, Malicious}) | Quantile Threshold q_hat |
 |---|---|---|---|---|
-| **90.0%** (alpha=0.10) | **95.4%** | 1.32 | 32.3% | 0.6865 |
-| **95.0%** (alpha=0.05) | **95.4%** | 1.32 | 32.3% | 0.6865 |
-| **99.0%** (alpha=0.01) | **99.2%** | 1.61 | 61.4% | 0.9526 |
+| **90.0%** (alpha=0.10) | **96.6%** | 1.00 | 0.0% | 0.0959 |
+| **95.0%** (alpha=0.05) | **96.6%** | 1.00 | 0.0% | 0.2930 |
+| **99.0%** (alpha=0.01) | **99.0%** | 1.21 | 21.4% | 0.9811 |
 
 ---
 

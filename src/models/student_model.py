@@ -1,9 +1,13 @@
 import json
 import os
-import numpy as np
 from sklearn.tree import DecisionTreeClassifier
 
-def export_tree_to_json(tree_model: DecisionTreeClassifier, feature_names: list, output_path: str = "models/exported/student_model.json") -> dict:
+
+def export_tree_to_json(
+    tree_model: DecisionTreeClassifier,
+    feature_names: list,
+    output_path: str = "models/exported/student_model.json",
+) -> dict:
     """
     Distill and export a DecisionTreeClassifier into a pure, lightweight JSON structure
     that can be executed by a tiny Python interpreter on mobile devices without scikit-learn.
@@ -13,8 +17,7 @@ def export_tree_to_json(tree_model: DecisionTreeClassifier, feature_names: list,
     threshold = [round(float(t), 5) for t in tree.threshold.tolist()]
     children_left = tree.children_left.tolist()
     children_right = tree.children_right.tolist()
-    
-    # Extract leaf probabilities: value shape is (n_nodes, 1, n_classes)
+
     values = []
     for val in tree.value:
         counts = val[0]
@@ -23,16 +26,17 @@ def export_tree_to_json(tree_model: DecisionTreeClassifier, feature_names: list,
         values.append(prob_malicious)
 
     model_dict = {
-        "version": "1.0.0",
+        "version": "2.0.0",
         "architecture": "distilled_pure_tree_interpreter",
+        "n_features": int(len(feature_names)),
         "n_nodes": int(tree.node_count),
         "max_depth": int(tree.max_depth),
-        "feature_names": feature_names,
+        "feature_names": list(feature_names),
         "feature": feature,
         "threshold": threshold,
         "children_left": children_left,
         "children_right": children_right,
-        "leaf_probabilities": values
+        "leaf_probabilities": values,
     }
 
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
@@ -41,12 +45,14 @@ def export_tree_to_json(tree_model: DecisionTreeClassifier, feature_names: list,
 
     return model_dict
 
+
 class LightweightTreeInterpreter:
     """
     Pure Python decision tree interpreter.
     Evaluates distilled tree models without requiring scikit-learn, C-extensions, or network access.
     Perfect for Android (Kivy/python-for-android) offline execution.
     """
+
     def __init__(self, model_dict: dict):
         self.feature = model_dict["feature"]
         self.threshold = model_dict["threshold"]
@@ -64,7 +70,7 @@ class LightweightTreeInterpreter:
     def predict_proba_single(self, feature_vector: list) -> float:
         """Traverse tree for a single feature vector, returning P(Malicious)."""
         node = 0
-        while self.children_left[node] != -1: # Not a leaf
+        while self.children_left[node] != -1:  # Not a leaf
             feat_idx = self.feature[node]
             val = feature_vector[feat_idx]
             if val <= self.threshold[node]:

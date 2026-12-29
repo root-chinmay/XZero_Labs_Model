@@ -110,3 +110,40 @@ def test_advanced_url_features_detection():
     assert adv["consonant_cluster_anomaly"] == 1
     assert adv["has_double_extension_or_script"] == 1
 
+
+def test_inference_uses_69_feature_extractor_and_status_gate(monkeypatch):
+    from feature_extractor import FEATURE_NAMES_69
+    from src.features.url_features import extract_69_model_vector
+
+    engine = URLThreatDetectionInferenceEngine()
+    assert engine.interpreter is not None
+    assert tuple(engine.interpreter.feature_names) == FEATURE_NAMES_69
+
+    vec_69 = extract_69_model_vector("https://www.google.com/search?q=test")
+    assert len(vec_69) == 69
+
+    res = engine.analyze_url("https://www.google.com/search?q=test", resolve_shorteners=False)
+    assert res["n_features_extracted"] == 69
+    assert tuple(res["features_69"].keys()) == FEATURE_NAMES_69
+
+    # Pre-model expiration gate check
+    monkeypatch.setattr(
+        "src.models.inference_engine.gate_url_before_model",
+        lambda url: {
+            "original_url": url,
+            "expanded_url": url,
+            "url_status": "expired",
+            "is_expired": True,
+            "should_pass_to_model": False,
+            "output_label": "expired",
+            "http_status": 410,
+            "hop_count": 1,
+            "reason": "HTTP 410 (expired/not found)",
+        },
+    )
+    gated = engine.analyze_url("https://bit.ly/dead410", check_url_status=True)
+    assert gated["classification"] == "expired"
+    assert gated["is_expired"] is True
+    assert gated["should_pass_to_model"] is False
+
+

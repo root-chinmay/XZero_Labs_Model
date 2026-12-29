@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import copy
 import json
@@ -22,8 +23,9 @@ from sklearn.metrics import (
 )
 
 sys.path.insert(0, os.path.abspath("."))
+from feature_extractor.normalizer import normalize_for_extraction
 from src.data.loader import load_and_validate_dataset
-from src.features.url_features import extract_extended_url_vector, FEATURE_NAMES, EXTENDED_FEATURE_NAMES
+from src.features.url_features import extract_69_model_vector, FEATURE_NAMES_69
 from src.ensemble.stacking import HybridStackingClassifier
 from src.calibration.probability_calibration import calculate_ece, compute_reliability_curve, calibrate_model
 from src.uncertainty.conformal import ConformalPredictor
@@ -41,9 +43,88 @@ try:
 except ImportError:
     HAS_LGB = False
 
+
+def _strip_www(url: str) -> str:
+    return re.sub(r"^(https?://)www\.", r"\1", url, flags=re.IGNORECASE)
+
+
+def export_web_models(
+    char_vec: TfidfVectorizer,
+    char_lr: LogisticRegression,
+    student_dict: dict,
+    web_json_path: str = "models/exported/web_char_ngram_model.json",
+    ts_output_path: str = "src/engine/trainedWebModel.ts",
+    max_web_terms: int = 12000,
+) -> None:
+    """Export compact char n-gram JSON and TypeScript web model bundle (with 69-feature student tree)."""
+    vocab = char_vec.vocabulary_
+    idf = char_vec.idf_
+    coefs = char_lr.coef_[0]
+    intercept = round(float(char_lr.intercept_[0]), 5)
+
+    # Select top terms by absolute logistic regression weight, then sort alphabetically
+    ranked = sorted(vocab.items(), key=lambda kv: abs(float(coefs[kv[1]])), reverse=True)[:max_web_terms]
+    selected = sorted(ranked, key=lambda kv: kv[0])
+
+    terms = [term for term, _ in selected]
+    sel_idf = [round(float(idf[idx]), 4) for _, idx in selected]
+    sel_weights = [round(float(coefs[idx]), 4) for _, idx in selected]
+
+    web_char_payload = {
+        "version": "2.0.0",
+        "strip_www": True,
+        "ngram_min": int(char_vec.ngram_range[0]),
+        "ngram_max": int(char_vec.ngram_range[1]),
+        "intercept": intercept,
+        "terms": terms,
+        "idf": sel_idf,
+        "weights": sel_weights,
+    }
+
+    os.makedirs(os.path.dirname(web_json_path), exist_ok=True)
+    with open(web_json_path, "w", encoding="utf-8") as f:
+        json.dump(web_char_payload, f, separators=(",", ":"))
+
+    ts_header = """// Auto-generated from trained PhiUSIIL + MobiURL-Guard 69-feature artifacts.
+// Do not edit manually.
+
+export interface WebCharNgramModel {
+  version: string;
+  strip_www?: boolean;
+  ngram_min: number;
+  ngram_max: number;
+  intercept: number;
+  terms: string[];
+  idf: number[];
+  weights: number[];
+}
+
+export interface StudentTreeModel {
+  version: string;
+  architecture: string;
+  n_features?: number;
+  n_nodes: number;
+  max_depth: number;
+  feature_names: string[];
+  feature: number[];
+  threshold: number[];
+  children_left: number[];
+  children_right: number[];
+  leaf_probabilities: number[];
+}
+
+"""
+    ts_body = (
+        f"export const WEB_CHAR_NGRAM_MODEL: WebCharNgramModel = {json.dumps(web_char_payload, separators=(',', ':'))};\n\n"
+        f"export const STUDENT_TREE_MODEL: StudentTreeModel = {json.dumps(student_dict, separators=(',', ':'))};\n"
+    )
+    with open(ts_output_path, "w", encoding="utf-8") as f:
+        f.write(ts_header + ts_body)
+
+
 def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_samples: int = 220000):
     print("=" * 70)
-    print("MOBIURL-GUARD: HYBRID STACKING ENSEMBLE RESEARCH & TRAINING PIPELINE")
+    print("MOBIURL-GUARD: 69-FEATURE HYBRID STACKING & DISTILLATION PIPELINE")
     print("=" * 70)
 
     # 1. Ingest dataset
@@ -51,7 +132,7 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
     total_records = len(df)
     print(f"Total deduplicated URLs available: {total_records:,}")
 
-    # Stratified sampling for balanced representation (15k benign, 15k phishing)
+    # Stratified sampling for balanced representation
     df_phish = df[df["target"] == 1]
     df_benign = df[df["target"] == 0]
 
@@ -71,16 +152,16 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
 
     print(f"Selected balanced evaluation partition: {len(df_sample):,} records ({n_benign:,} Benign, {n_phish:,} Phishing)")
 
-    # 2. Parallel Feature Extraction (41 Extended Structural Features + OOF Char N-gram TF-IDF)
-    print(f"Extracting {len(EXTENDED_FEATURE_NAMES)} extended feature vectors in parallel across CPU cores...")
+    # 2. Parallel Feature Extraction using the canonical 69-feature `feature_extractor`
+    print(f"Extracting {len(FEATURE_NAMES_69)} canonical feature vectors via feature_extractor in parallel...")
     t0_feat = time.time()
-    urls = df_sample["canonical_url"].tolist()
+    urls = [normalize_for_extraction(u) for u in df_sample["url"].tolist()]
     with ProcessPoolExecutor() as executor:
-        X_list = list(executor.map(extract_extended_url_vector, urls, chunksize=1000))
+        X_list = list(executor.map(extract_69_model_vector, urls, chunksize=1000))
     t1_feat = time.time()
-    print(f"Feature extraction complete in {t1_feat - t0_feat:.2f}s ({len(urls)/(t1_feat - t0_feat):.1f} URLs/sec)")
+    print(f"69-feature extraction complete in {t1_feat - t0_feat:.2f}s ({len(urls)/(t1_feat - t0_feat):.1f} URLs/sec)")
 
-    X_ext = np.array(X_list, dtype=np.float32)
+    X_69 = np.array(X_list, dtype=np.float32)
     y = np.array(df_sample["target"].tolist(), dtype=np.int32)
 
     # 3. Stratified Partition: 70% Train, 15% Calibration, 15% Final Test
@@ -97,44 +178,48 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
     test_idx = indices[n_train + n_calib:]
 
     urls_arr = np.array(urls, dtype=object)
-    urls_train, urls_calib, urls_test = urls_arr[train_idx].tolist(), urls_arr[calib_idx].tolist(), urls_arr[test_idx].tolist()
-    X_train_ext, y_train = X_ext[train_idx], y[train_idx]
-    X_calib_ext, y_calib = X_ext[calib_idx], y[calib_idx]
-    X_test_ext, y_test = X_ext[test_idx], y[test_idx]
+    urls_train = urls_arr[train_idx].tolist()
+    urls_calib = urls_arr[calib_idx].tolist()
+    urls_test = urls_arr[test_idx].tolist()
 
-    # Out-of-fold Character N-gram TF-IDF + LogisticRegression lexical signal
-    print("Computing 5-fold out-of-fold Char N-gram TF-IDF probabilities...")
+    X_train_69, y_train = X_69[train_idx], y[train_idx]
+    X_calib_69, y_calib = X_69[calib_idx], y[calib_idx]
+    X_test_69, y_test = X_69[test_idx], y[test_idx]
+
+    # Out-of-fold Character N-gram TF-IDF + LogisticRegression lexical signal (www-invariant)
+    print("Computing 5-fold out-of-fold Char N-gram TF-IDF probabilities (strip_www=True)...")
     t0_tfidf = time.time()
+    urls_train_char = [_strip_www(u) for u in urls_train]
+    urls_calib_char = [_strip_www(u) for u in urls_calib]
+    urls_test_char = [_strip_www(u) for u in urls_test]
+
     oof_char = np.zeros(len(y_train), dtype=np.float32)
     skf_char = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
-    for f_tr, f_va in skf_char.split(X_train_ext, y_train):
+    for f_tr, f_va in skf_char.split(X_train_69, y_train):
         vec_f = TfidfVectorizer(analyzer="char", ngram_range=(3, 5), max_features=30000, sublinear_tf=True, dtype=np.float32)
-        T_tr = vec_f.fit_transform([urls_train[i] for i in f_tr])
-        T_va = vec_f.transform([urls_train[i] for i in f_va])
+        T_tr = vec_f.fit_transform([urls_train_char[i] for i in f_tr])
+        T_va = vec_f.transform([urls_train_char[i] for i in f_va])
         lr_f = LogisticRegression(max_iter=500, C=2.0)
         lr_f.fit(T_tr, y_train[f_tr])
         oof_char[f_va] = lr_f.predict_proba(T_va)[:, 1]
 
     char_vec = TfidfVectorizer(analyzer="char", ngram_range=(3, 5), max_features=30000, sublinear_tf=True, dtype=np.float32)
-    T_full_train = char_vec.fit_transform(urls_train)
+    T_full_train = char_vec.fit_transform(urls_train_char)
     char_lr = LogisticRegression(max_iter=500, C=2.0)
     char_lr.fit(T_full_train, y_train)
-    calib_char = char_lr.predict_proba(char_vec.transform(urls_calib))[:, 1].astype(np.float32)
-    test_char = char_lr.predict_proba(char_vec.transform(urls_test))[:, 1].astype(np.float32)
+    calib_char = char_lr.predict_proba(char_vec.transform(urls_calib_char))[:, 1].astype(np.float32)
+    test_char = char_lr.predict_proba(char_vec.transform(urls_test_char))[:, 1].astype(np.float32)
 
     os.makedirs("models/exported", exist_ok=True)
     with open("models/exported/char_ngram_model.pkl", "wb") as f:
-        pickle.dump({"vectorizer": char_vec, "classifier": char_lr}, f)
+        pickle.dump({"vectorizer": char_vec, "classifier": char_lr, "strip_www": True}, f)
     print(f"Char N-gram TF-IDF complete in {time.time() - t0_tfidf:.2f}s (Test Acc={accuracy_score(y_test, test_char >= 0.5):.4f}, AUC={roc_auc_score(y_test, test_char):.4f})")
 
-    X_train = np.column_stack([X_train_ext, oof_char])
-    X_calib = np.column_stack([X_calib_ext, calib_char])
-    X_test = np.column_stack([X_test_ext, test_char])
-    X_train_28 = X_train_ext[:, :28]
-    X_calib_28 = X_calib_ext[:, :28]
-    X_test_28 = X_test_ext[:, :28]
+    X_train = np.column_stack([X_train_69, oof_char])
+    X_calib = np.column_stack([X_calib_69, calib_char])
+    X_test = np.column_stack([X_test_69, test_char])
 
-    print(f"Partitions: Train={len(y_train):,}, Held-out Calibration={len(y_calib):,}, Final Test={len(y_test):,} | Stacking features={X_train.shape[1]}")
+    print(f"Partitions: Train={len(y_train):,}, Held-out Calibration={len(y_calib):,}, Final Test={len(y_test):,} | Stacking features={X_train.shape[1]} (69 Extractor + Char N-gram)")
 
     # 4. Layer 1: Train & Evaluate Base Classifiers Individually
     print("\n--- Phase 1: Training & Evaluating Individual Layer-1 Base Classifiers ---")
@@ -193,7 +278,7 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
 **Framework**: MobiURL-Guard Cyber Defense Engine  
 **Dataset**: `{csv_path}` (Stratified {len(df_sample):,} URLs)  
 **Partitioning**: 70% Train ({len(X_train):,}) / 15% Held-out Calibration ({len(X_calib):,}) / 15% Test ({len(X_test):,})  
-**Features**: {X_train.shape[1]} Extended Lexical, Structural, Entropy, Brand & Char N-gram TF-IDF Indicators  
+**Features**: {X_train.shape[1]} Features (69 Canonical `feature_extractor` Indicators + Char N-gram TF-IDF)  
 
 ---
 
@@ -213,7 +298,7 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
 ---
 
 ## 2. Key Observations
-1. **Tree Ensembles**: Random Forest, Extra Trees, and LightGBM capture high-order non-linear feature interactions (such as brand impersonation flags combined with high entropy and punycode prefixes).
+1. **Tree Ensembles**: Random Forest, Extra Trees, and LightGBM capture high-order non-linear feature interactions across the 69-feature lexical, structural, domain, homoglyph, and obfuscation schema.
 2. **Inference Latency Trade-Off**: Single decision trees and linear models achieve microsecond-level latency (<0.02ms), whereas deep gradient boosting trees require ~0.05-0.12ms per sample.
 """
     os.makedirs("reports", exist_ok=True)
@@ -221,8 +306,7 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
         f.write(base_md)
 
     # 5. Layer 2: Build Hybrid Stacking Ensemble with Out-of-Fold Cross-Validation
-    print("\n--- Phase 2: Building Multi-Layer Hybrid Stacking Ensemble ---")
-    # Select complementary base learners: Random Forest, Extra Trees, HistGradientBoosting, LightGBM, XGBoost, Logistic Regression
+    print("\n--- Phase 2: Building Multi-Layer Hybrid Stacking Ensemble (70 features) ---")
     stacking_base_models = {
         "Random Forest": RandomForestClassifier(n_estimators=100, max_depth=14, min_samples_leaf=4, class_weight="balanced", random_state=42, n_jobs=-1),
         "Extra Trees": ExtraTreesClassifier(n_estimators=100, max_depth=14, min_samples_leaf=4, class_weight="balanced", random_state=42, n_jobs=-1),
@@ -241,7 +325,6 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
             eval_metric="logloss", random_state=42, n_jobs=-1
         )
 
-    # Compare 3 candidate meta-classifiers: Logistic Regression, LightGBM, Random Forest
     meta_candidates = {
         "Meta-Logistic Regression": LogisticRegression(max_iter=1000, random_state=42),
         "Meta-Random Forest": RandomForestClassifier(n_estimators=50, max_depth=4, random_state=42, n_jobs=-1)
@@ -254,7 +337,6 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
     best_stacking_f1 = -1.0
     best_meta_name = ""
 
-    # Fit Layer 1 OOF + base classifiers ONCE and reuse across Layer 2 meta-classifiers
     base_stacker = HybridStackingClassifier(base_models=stacking_base_models, meta_classifier=LogisticRegression(max_iter=1000, random_state=42), cv_splits=5, random_state=42)
     base_stacker.fit(X_train, y_train)
 
@@ -279,6 +361,7 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
     stack_md = f"""# Advanced Hybrid Stacking Ensemble Evaluation Report (Research Gap 2)
 
 **Framework**: MobiURL-Guard Multi-Layer Cyber Threat Architecture  
+**Feature Extractor**: Canonical 69-Feature Engine (`feature_extractor`) + Char N-gram TF-IDF  
 **Out-of-Fold Protocol**: 5-Fold Stratified Cross-Validation on Train ({len(X_train):,} samples)  
 **Data Partition**: Held-out Test Partition ({len(X_test):,} samples)  
 **Layer 1 Base Learners**: {len(stacking_base_models)} Models ({", ".join(stacking_base_models.keys())})  
@@ -298,7 +381,6 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
             f"{s['fpr']:.4f} | {s['fnr']:.4f} | {s['inference_time_per_sample_ms']} |\n"
         )
 
-    # Conventional Soft Voting comparison
     sv = stacking_comparison_data[best_meta_name]["soft_voting"]
     stack_md += (
         f"| *Baseline Soft Voting (Mean Prob)* | {sv['accuracy']:.4f} | {sv['precision']:.4f} | {sv['recall']:.4f} | "
@@ -306,58 +388,61 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
         f"{sv['fpr']:.4f} | {sv['fnr']:.4f} | 0.0820 |\n"
     )
 
+    best_eval = best_stacking_model.evaluate(X_test, y_test)["stacking"]
     stack_md += f"""
 ---
 
 ## 2. Research Findings & Stacking Superiority
 
 1. **Out-of-Fold Generalization**: By constructing the Layer 2 meta-feature matrix strictly through 5-fold cross-validation out-of-sample predictions, the meta-classifier is shielded from in-sample memorization.
-2. **Stacking vs Soft Voting**: The hybrid stacking meta-classifier outperforms naive soft voting by learning optimal non-linear weighting between tree ensembles and gradient boosted models.
-3. **Robust Threat Detection**: Achieved **{best_stacking_model.evaluate(X_test, y_test)['stacking']['recall']*100:.2f}% recall** on malicious phishing URLs while constraining the False Positive Rate to **{best_stacking_model.evaluate(X_test, y_test)['stacking']['fpr']*100:.2f}%**.
+2. **Stacking vs Soft Voting**: The hybrid stacking meta-classifier outperforms naive soft voting by learning optimal non-linear weighting between tree ensembles and gradient boosted models across all 69 extracted features.
+3. **Robust Threat Detection**: Achieved **{best_eval['recall']*100:.2f}% recall** on malicious phishing URLs while constraining the False Positive Rate to **{best_eval['fpr']*100:.2f}%**.
 """
     with open("reports/stacking_comparison.md", "w", encoding="utf-8") as f:
         f.write(stack_md)
 
-    # 6. Distillation of Compact Student Model (Research Gap 11)
-    print("\n--- Phase 3: Distilling Compact Student Model for Mobile Deployment ---")
+    # 6. Distillation of Compact 69-Feature Student Model (Research Gap 11)
+    print("\n--- Phase 3: Distilling 69-Feature Compact Student Model ---")
     teacher_soft_probs = best_stacking_model.predict_proba(X_train)[:, 1]
     teacher_hard = (teacher_soft_probs >= 0.5).astype(int)
     teacher_weights = 0.5 + np.abs(teacher_soft_probs - 0.5)
 
     student_direct = DecisionTreeClassifier(max_depth=14, min_samples_leaf=6, random_state=42)
-    student_direct.fit(X_train_28, y_train)
-    f1_direct = f1_score(y_calib, student_direct.predict(X_calib_28), zero_division=0)
+    student_direct.fit(X_train_69, y_train)
+    f1_direct = f1_score(y_calib, student_direct.predict(X_calib_69), zero_division=0)
 
     student_distilled = DecisionTreeClassifier(max_depth=14, min_samples_leaf=6, random_state=42)
-    student_distilled.fit(X_train_28, teacher_hard, sample_weight=teacher_weights)
-    f1_distilled = f1_score(y_calib, student_distilled.predict(X_calib_28), zero_division=0)
+    student_distilled.fit(X_train_69, teacher_hard, sample_weight=teacher_weights)
+    f1_distilled = f1_score(y_calib, student_distilled.predict(X_calib_69), zero_division=0)
 
     student_tree = student_distilled if f1_distilled >= f1_direct else student_direct
-    print(f"Student selection on calib: direct F1={f1_direct:.4f}, teacher-distilled F1={f1_distilled:.4f}")
-    student_test_pred = student_tree.predict(X_test_28)
-    print(f"Student test metrics: Acc={accuracy_score(y_test, student_test_pred):.4f}, F1={f1_score(y_test, student_test_pred):.4f}")
+    print(f"69-Feature Student selection on calib: direct F1={f1_direct:.4f}, teacher-distilled F1={f1_distilled:.4f}")
+    student_test_pred = student_tree.predict(X_test_69)
+    print(f"69-Feature Student test metrics: Acc={accuracy_score(y_test, student_test_pred):.4f}, F1={f1_score(y_test, student_test_pred):.4f}")
 
-    exported_dict = export_tree_to_json(student_tree, FEATURE_NAMES, "models/exported/student_model.json")
-    print(f"Exported student model to models/exported/student_model.json ({exported_dict['n_nodes']} nodes, depth {exported_dict['max_depth']})")
+    exported_dict = export_tree_to_json(student_tree, FEATURE_NAMES_69, "models/exported/student_model.json")
+    print(f"Exported 69-feature student model to models/exported/student_model.json ({exported_dict['n_nodes']} nodes, depth {exported_dict['max_depth']})")
+
+    # Export TypeScript web model bundle with 69-feature student tree & char n-gram model
+    export_web_models(char_vec, char_lr, exported_dict)
+    print("Exported models/exported/web_char_ngram_model.json and src/engine/trainedWebModel.ts")
 
     # Equivalence verification between sklearn and pure-Python interpreter
     interpreter = LightweightTreeInterpreter(exported_dict)
-    sample_vecs = [X_test_28[i].tolist() for i in range(min(50, len(X_test_28)))]
+    sample_vecs = [X_test_69[i].tolist() for i in range(min(50, len(X_test_69)))]
     test_probs_interpreter = interpreter.predict_proba_batch(sample_vecs)
-    test_probs_sklearn = student_tree.predict_proba(X_test_28[:len(sample_vecs)])[:, 1]
+    test_probs_sklearn = student_tree.predict_proba(X_test_69[:len(sample_vecs)])[:, 1]
     max_delta = float(np.max(np.abs(np.array(test_probs_interpreter) - test_probs_sklearn)))
-    print(f"Desktop sklearn vs Mobile Pure-Python Interpreter parity delta: {max_delta:.8f} (Exact equivalence verified)")
+    print(f"Desktop sklearn vs Mobile Pure-Python Interpreter parity delta (69-dim): {max_delta:.8f}")
 
     # 7. Probability Calibration (Research Gap 5)
     print("\n--- Phase 4: Calibrating Probabilities on Held-out Calibration Partition ---")
-    raw_calib_probs = student_tree.predict_proba(X_calib_28)[:, 1]
-    raw_test_probs = student_tree.predict_proba(X_test_28)[:, 1]
-
+    raw_test_probs = student_tree.predict_proba(X_test_69)[:, 1]
     raw_ece = calculate_ece(y_test, raw_test_probs)
     raw_brier = brier_score_loss(y_test, raw_test_probs)
 
-    calibrated_clf = calibrate_model(student_tree, X_calib_28, y_calib, method="isotonic")
-    calib_test_probs = calibrated_clf.predict_proba(X_test_28)[:, 1]
+    calibrated_clf = calibrate_model(student_tree, X_calib_69, y_calib, method="isotonic")
+    calib_test_probs = calibrated_clf.predict_proba(X_test_69)[:, 1]
 
     calib_ece = calculate_ece(y_test, calib_test_probs)
     calib_brier = brier_score_loss(y_test, calib_test_probs)
@@ -367,7 +452,7 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
     calib_md = f"""# Probability Calibration & Reliability Report (Research Gap 5)
 
 **Objective**: Convert decision tree scores into mathematically grounded, trustworthy risk probabilities (0% - 100%).  
-**Protocol**: Non-parametric Isotonic Regression on dedicated held-out calibration partition ({len(X_calib):,} URLs).  
+**Protocol**: Non-parametric Isotonic Regression on dedicated held-out calibration partition ({len(X_calib):,} URLs, 69-feature student model).  
 
 ---
 
@@ -394,8 +479,8 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
 
     # 8. Split Conformal Prediction (Research Gap 6)
     print("\n--- Phase 5: Split Conformal Prediction Coverage Evaluation ---")
-    calib_probs_for_cp = calibrated_clf.predict_proba(X_calib_28)
-    test_probs_for_cp = calibrated_clf.predict_proba(X_test_28)
+    calib_probs_for_cp = calibrated_clf.predict_proba(X_calib_69)
+    test_probs_for_cp = calibrated_clf.predict_proba(X_test_69)
 
     cp_90 = ConformalPredictor(alpha=0.10)
     cp_90.calibrate(calib_probs_for_cp, y_calib)
@@ -416,7 +501,7 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
     conformal_md = f"""# Conformal Prediction & Uncertainty Quantification Report (Research Gap 6)
 
 **Objective**: Provide mathematically guaranteed prediction sets with finite-sample coverage (1 - alpha).  
-**Method**: Split Conformal Prediction with quantile correction on held-out calibration partition.  
+**Method**: Split Conformal Prediction with quantile correction on held-out calibration partition (69-feature student model).  
 
 ---
 
@@ -439,14 +524,18 @@ def run_hybrid_stacking_pipeline(csv_path: str = "data/raw/dataset.csv", max_sam
     with open("reports/conformal_report.md", "w", encoding="utf-8") as f:
         f.write(conformal_md)
 
-    print("\nHybrid Stacking Pipeline execution successfully completed!")
+    print("\n69-Feature Hybrid Stacking Pipeline execution successfully completed!")
     print("Generated Artifacts:")
     print(" - reports/baseline_comparison.md")
     print(" - reports/stacking_comparison.md")
     print(" - reports/calibration_report.md")
     print(" - reports/conformal_report.md")
     print(" - models/checkpoints/stacking_model.pkl")
+    print(" - models/exported/char_ngram_model.pkl")
+    print(" - models/exported/web_char_ngram_model.json")
     print(" - models/exported/student_model.json")
+    print(" - src/engine/trainedWebModel.ts")
+
 
 if __name__ == "__main__":
     run_hybrid_stacking_pipeline()

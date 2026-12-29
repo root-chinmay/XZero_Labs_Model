@@ -37,6 +37,7 @@ def test_student_interpreter_parity():
     if os.path.exists(model_path):
         student_dict = json.load(open(model_path))
         interpreter = LightweightTreeInterpreter(student_dict)
-        dummy_vec = [0.0] * 28
+        assert len(student_dict["feature_names"]) == 69
+        dummy_vec = [0.0] * len(student_dict["feature_names"])
         prob = interpreter.predict_proba_single(dummy_vec)
         assert 0.0 <= prob <= 1.0

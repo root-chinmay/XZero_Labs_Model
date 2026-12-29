@@ -64,73 +64,48 @@ function hasMixedScripts(text: string): number {
   return 0;
 }
 
-function predictStudentTreeProb(
-  cleanUrl: string,
-  host: string,
-  path: string,
-  queryNoQ: string,
-  numKeywords: number,
-  numSubdomains: number,
-  isIp: boolean,
-  isShortener: boolean,
-  isSuspiciousTld: boolean,
-  entropyUrl: number,
-  isPunycode: boolean,
-  homoglyphsCount: number,
-  brandImpersonating: boolean
-): number {
-  const numDots = (cleanUrl.match(/\./g) || []).length;
-  const numHyphens = (cleanUrl.match(/-/g) || []).length;
-  const numUnderscores = (cleanUrl.match(/_/g) || []).length;
-  const numSlashes = (cleanUrl.match(/\//g) || []).length;
-  const numDigits = (cleanUrl.match(/\d/g) || []).length;
-  let numSpecial = 0;
-  for (let i = 0; i < cleanUrl.length; i++) {
-    const ch = cleanUrl[i];
-    if (!/[a-zA-Z0-9:/._?=&-]/.test(ch)) numSpecial++;
+const MULTI_PART_TLDS = new Set([
+  "co.uk", "org.uk", "ac.uk", "gov.uk", "net.uk", "me.uk",
+  "edu.au", "com.au", "org.au", "gov.au", "net.au", "asn.au",
+  "co.in", "org.in", "ac.in", "gov.in", "net.in", "edu.in", "res.in",
+  "co.jp", "ac.jp", "or.jp", "ne.jp", "go.jp", "ed.jp", "ad.jp",
+  "com.br", "org.br", "gov.br", "net.br", "edu.br",
+  "co.za", "org.za", "gov.za", "ac.za", "net.za",
+  "co.kr", "or.kr", "ac.kr", "go.kr", "ne.kr",
+  "com.cn", "edu.cn", "gov.cn", "org.cn", "net.cn",
+  "com.mx", "edu.mx", "gob.mx", "org.mx",
+  "com.tr", "edu.tr", "gov.tr", "org.tr",
+  "com.tw", "edu.tw", "gov.tw", "org.tw",
+  "co.nz", "ac.nz", "org.nz", "govt.nz",
+  "co.id", "ac.id", "go.id", "or.id", "web.id",
+  "com.sg", "edu.sg", "gov.sg", "org.sg",
+  "com.hk", "edu.hk", "gov.hk", "org.hk",
+  "com.ar", "com.pl", "eu.org", "co.il", "ac.il", "gov.il"
+]);
+
+function extractDomainAndTld(hostname: string, isIp: boolean): { dom: string; tld: string } {
+  if (!hostname) return { dom: "", tld: "" };
+  const clean = hostname.replace(/^\.+|\.+$/g, "").toLowerCase();
+  if (isIp) return { dom: clean, tld: "" };
+  const labels = clean.split(".").filter(Boolean);
+  if (labels.length === 0) return { dom: "", tld: "" };
+  if (labels.length === 1) return { dom: labels[0], tld: "" };
+  if (labels.length >= 3) {
+    const twoPart = `${labels[labels.length - 2]}.${labels[labels.length - 1]}`;
+    if (MULTI_PART_TLDS.has(twoPart)) {
+      return { dom: `${labels[labels.length - 3]}.${twoPart}`, tld: twoPart };
+    }
   }
-  const numParams = queryNoQ ? queryNoQ.split("&").length : 0;
-  const numPercent = (cleanUrl.match(/%/g) || []).length;
-  const hasAt = cleanUrl.includes("@") ? 1 : 0;
-  const hasEq = cleanUrl.includes("=") ? 1 : 0;
-  const pathLower = path.toLowerCase();
-  const hasEmbeddedDomain = [".com", ".net", ".org", ".xyz", ".top"].some(ext => pathLower.includes(ext)) ? 1 : 0;
+  return { dom: `${labels[labels.length - 2]}.${labels[labels.length - 1]}`, tld: labels[labels.length - 1] };
+}
 
-  const vec = [
-    cleanUrl.length,
-    host.length,
-    path.length,
-    queryNoQ.length,
-    numDots,
-    numHyphens,
-    numUnderscores,
-    numSlashes,
-    numDigits,
-    numSpecial,
-    numKeywords,
-    numSubdomains,
-    numParams,
-    numPercent,
-    hasAt,
-    hasEq,
-    isIp ? 1 : 0,
-    isShortener ? 1 : 0,
-    isSuspiciousTld ? 1 : 0,
-    hasEmbeddedDomain,
-    entropyUrl,
-    calculateEntropy(host),
-    calculateEntropy(path),
-    calculateEntropy(queryNoQ),
-    isPunycode ? 1 : 0,
-    hasMixedScripts(host),
-    homoglyphsCount,
-    brandImpersonating ? 1 : 0
-  ];
-
+function predictStudentTreeProb(vec69: number[]): number {
   const { feature, threshold, children_left, children_right, leaf_probabilities } = STUDENT_TREE_MODEL;
   let node = 0;
   while (children_left[node] !== -1) {
-    node = vec[feature[node]] <= threshold[node] ? children_left[node] : children_right[node];
+    const featIdx = feature[node];
+    const val = vec69[featIdx] ?? 0;
+    node = val <= threshold[node] ? children_left[node] : children_right[node];
   }
   return leaf_probabilities[node];
 }
@@ -366,7 +341,8 @@ const OFFICIAL_MAJOR_DOMAINS = [
 export const CONFUSABLE_MAP: Record<string, string> = {
   'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y', 'х': 'x', 'і': 'i', 'ј': 'j', 'ѕ': 's',
   'А': 'A', 'В': 'B', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'С': 'C', 'Т': 'T', 'Х': 'X',
-  'α': 'a', 'β': 'b', 'ο': 'o', 'ρ': 'p', 'ν': 'v', 'τ': 't', 'ω': 'w'
+  'α': 'a', 'β': 'b', 'ο': 'o', 'ρ': 'p', 'ν': 'v', 'τ': 't', 'ω': 'w',
+  '０': '0', '１': '1', '２': '2', '３': '3', '４': '4', '５': '5', '６': '6', '７': '7', '８': '8', '９': '9'
 };
 
 export function calculateEntropy(str: string): number {
@@ -529,13 +505,20 @@ function normalizeConfusables(token: string): string[] {
 
 export function detectBrandImpersonation(hostname: string, fullUrl: string) {
   const host = hostname.replace(/^www\./, "");
-  const labels = host.split(".");
-  const core = labels.length >= 2 ? labels[labels.length - 2] : labels[0];
-  const coreTokens = [core, ...core.split("-"), ...core.split("_")];
-  const coreVariants = normalizeConfusables(core);
+  const labels = host.split(".").filter(Boolean);
+  const core = labels.length >= 2 ? labels[labels.length - 2] : (labels[0] || "");
+  const coreTokens = core ? [core, ...core.split("-"), ...core.split("_")] : [];
+  const coreVariants = core ? normalizeConfusables(core) : [];
   const sub = labels.slice(0, Math.max(0, labels.length - 2)).join(".");
   const subVariants = sub ? normalizeConfusables(sub) : [];
   const urlLower = fullUrl.toLowerCase();
+  const pathPart = hostname && urlLower.includes(hostname) ? urlLower.split(hostname).slice(1).join(hostname) : "";
+
+  let maxSimilarity = 0.0;
+  let detectedBrand: string | null = null;
+  let isImpersonating = false;
+  let brandInSubdomain = false;
+  let brandInPath = false;
 
   for (const brand of KNOWN_BRANDS) {
     const isOfficial = brand.domains.some(d => host === d || host.endsWith(`.${d}`));
@@ -543,27 +526,41 @@ export function detectBrandImpersonation(hostname: string, fullUrl: string) {
 
     for (const alias of brand.aliases) {
       if (coreVariants.some(cv => cv.includes(alias))) {
-        return { isImpersonating: true, brand: brand.name, similarity: 1.0 };
+        maxSimilarity = 1.0;
+        detectedBrand = brand.name;
+        isImpersonating = true;
+        break;
       }
       for (const tok of coreTokens) {
         if (tok.length < 4 || alias.length < 4) continue;
         for (const tv of normalizeConfusables(tok)) {
           const sim = stringSimilarity(alias, tv);
+          if (sim > maxSimilarity) maxSimilarity = sim;
           if (sim >= 0.85) {
-            return { isImpersonating: true, brand: brand.name, similarity: sim };
+            detectedBrand = brand.name;
+            isImpersonating = true;
           }
         }
       }
       if (subVariants.some(sv => sv.includes(alias))) {
-        return { isImpersonating: true, brand: brand.name, similarity: 0.9 };
+        brandInSubdomain = true;
+        detectedBrand = brand.name;
+        isImpersonating = true;
       }
-      if (urlLower.includes(`/${alias}/`) || urlLower.includes(`/${alias}.`)) {
-        return { isImpersonating: true, brand: brand.name, similarity: 0.85 };
+      if (pathPart.includes(alias)) {
+        brandInPath = true;
+        if (!detectedBrand) detectedBrand = brand.name;
       }
     }
   }
 
-  return { isImpersonating: false, brand: null, similarity: 0.0 };
+  return {
+    isImpersonating,
+    brand: detectedBrand,
+    similarity: Math.round(maxSimilarity * 10000) / 10000,
+    brandInSubdomain,
+    brandInPath
+  };
 }
 
 export interface DetectionResult {
@@ -728,31 +725,128 @@ export function analyzeUrlClient(
   const pyQuery = parsed.search.startsWith("?") ? parsed.search.slice(1) : parsed.search;
 
   const charMlProb = predictCharNgramProb(effectiveCanonical);
-  const studentTreeProb = predictStudentTreeProb(
-    effectiveCanonical,
-    host,
-    pyPath,
-    pyQuery,
-    numKeywords,
-    numSubdomains,
-    isIp,
-    isEffectiveShortener,
-    isSuspiciousTld,
-    entropy,
-    isPunycode,
-    homoglyphsCount,
-    brandCheck.isImpersonating
-  );
-  const rawMlProb = 0.88 * charMlProb + 0.12 * studentTreeProb;
-  const pBase = Math.min(Math.max(rawMlProb, 0.035), 0.94);
-  let logOdds = Math.log(pBase / (1.0 - pBase));
-
   const isAbusedDynamicHost = ABUSED_DYNAMIC_OR_FREE_HOSTS.some(d => host === d || host.endsWith(`.${d}`));
   const isHighRiskPaas = ["firebaseapp.com", "web.app", "workers.dev"].some(d => host === d || host.endsWith(`.${d}`));
   const isAbusedPaasHost = ABUSED_PAAS_HOSTING_SUFFIXES.some(d => host === d || host.endsWith(`.${d}`));
   const hostHyphens = (host.match(/-/g) || []).length;
   const hostKw = SUSPICIOUS_KEYWORDS.filter(k => host.includes(k)).length;
   const urlDigits = (effectiveCanonical.match(/\d/g) || []).length;
+  const hostDigits = (host.match(/\d/g) || []).length;
+
+  // Build exact 69-feature vector matching FEATURE_NAMES_69
+  const numDots = (effectiveCanonical.match(/\./g) || []).length;
+  const numHyphens = (effectiveCanonical.match(/-/g) || []).length;
+  const numUnderscores = (effectiveCanonical.match(/_/g) || []).length;
+  const numSlashes = (effectiveCanonical.match(/\//g) || []).length;
+  let numSpecial = 0;
+  let letterCnt = 0;
+  for (let i = 0; i < effectiveCanonical.length; i++) {
+    const ch = effectiveCanonical[i];
+    if (/[a-zA-Z]/.test(ch)) letterCnt++;
+    if (!/[a-zA-Z0-9:/._?=&-]/.test(ch)) numSpecial++;
+  }
+  const specialCnt = effectiveCanonical.length - letterCnt - urlDigits;
+  const ulenSafe = Math.max(effectiveCanonical.length, 1);
+  const numParams = pyQuery ? pyQuery.split("&").length : 0;
+  const numPercent = (effectiveCanonical.match(/%/g) || []).length;
+  const hasAt = effectiveCanonical.includes("@") ? 1 : 0;
+  const hasEq = effectiveCanonical.includes("=") ? 1 : 0;
+  const pathLower = pyPath.toLowerCase();
+  const hasEmbeddedDomain = [".com", ".net", ".org", ".xyz", ".top"].some(ext => pathLower.includes(ext)) ? 1 : 0;
+  const digitRuns = effectiveCanonical.match(/\d+/g) || [];
+  const maxConsecutiveDigits = digitRuns.reduce((m, r) => Math.max(m, r.length), 0);
+  const pathSegments = pyPath.split("/").filter(Boolean);
+  const shortenerSlugEntropy = pathSegments.length > 0 ? calculateEntropy(pathSegments[0]) : 0.0;
+  let hasNonAscii = 0;
+  for (let i = 0; i < host.length; i++) {
+    if (host.charCodeAt(i) > 127) { hasNonAscii = 1; break; }
+  }
+  const { dom, tld: pubTld } = extractDomainAndTld(host, isIp);
+  const redirectHopVec = redirectInfo ? (redirectInfo.hop_count ?? 0) : -1;
+  const crossDomainVec = redirectInfo ? (redirectInfo.cross_domain_redirects ?? 0) : -1;
+  const protoDowngradeVec = redirectInfo ? (redirectInfo.protocol_downgrade ? 1 : 0) : -1;
+
+  const vec69: number[] = [
+    // 0-27 Base
+    effectiveCanonical.length,
+    host.length,
+    pyPath.length,
+    pyQuery.length,
+    numDots,
+    numHyphens,
+    numUnderscores,
+    numSlashes,
+    urlDigits,
+    numSpecial,
+    numKeywords,
+    numSubdomains,
+    numParams,
+    numPercent,
+    hasAt,
+    hasEq,
+    isIp ? 1 : 0,
+    KNOWN_SHORTENERS.has(host) ? 1 : 0,
+    isSuspiciousTld ? 1 : 0,
+    hasEmbeddedDomain,
+    entropy,
+    calculateEntropy(host),
+    calculateEntropy(pyPath),
+    calculateEntropy(pyQuery),
+    isPunycode ? 1 : 0,
+    hasMixedScripts(host),
+    homoglyphsCount,
+    brandCheck.isImpersonating ? 1 : 0,
+    // 28-40 Extended
+    urlLower.startsWith("https://") ? 1 : 0,
+    urlLower.includes("://www.") ? 1 : 0,
+    letterCnt / ulenSafe,
+    urlDigits / ulenSafe,
+    specialCnt / ulenSafe,
+    adv.maxPathTokenEntropy,
+    adv.hasEncodedPayload ? 1 : 0,
+    adv.consonantClusterAnomaly ? 1 : 0,
+    maxConsecutiveDigits,
+    adv.hasDoubleExtension ? 1 : 0,
+    adv.isExecutableDrop ? 1 : 0,
+    adv.charNgramScore,
+    Math.round(adv.vowelRatio * 10000) / 10000,
+    // 41-53 Advanced
+    redirectHopVec,
+    crossDomainVec,
+    protoDowngradeVec,
+    (isInputShortener && shortenerResolved) ? 1 : 0,
+    (isInputShortener && !shortenerResolved) ? 1 : 0,
+    shortenerSlugEntropy,
+    adv.hasPortObfuscation ? 1 : 0,
+    adv.isUploadDropDir ? 1 : 0,
+    adv.hasRandomHash ? 1 : 0,
+    adv.isHttpNonSsl ? 1 : 0,
+    adv.hasUserinfoAt ? 1 : 0,
+    isAbusedDynamicHost ? 1 : 0,
+    isAbusedPaasHost ? 1 : 0,
+    // 54-61 Additional
+    hasNonAscii,
+    brandCheck.similarity,
+    brandCheck.brandInSubdomain ? 1 : 0,
+    brandCheck.brandInPath ? 1 : 0,
+    hostHyphens,
+    hostKw,
+    hostDigits,
+    isHighRiskPaas ? 1 : 0,
+    // 62-68 Dataset compat
+    dom.length,
+    pubTld.length,
+    letterCnt,
+    specialCnt,
+    (effectiveCanonical.match(/=/g) || []).length,
+    (effectiveCanonical.match(/\?/g) || []).length,
+    (effectiveCanonical.match(/&/g) || []).length,
+  ];
+
+  const studentTreeProb = predictStudentTreeProb(vec69);
+  const rawMlProb = 0.80 * charMlProb + 0.20 * studentTreeProb;
+  const pBase = Math.min(Math.max(rawMlProb, 0.035), 0.94);
+  let logOdds = Math.log(pBase / (1.0 - pBase));
 
   if (adv.isExecutableDrop) {
     logOdds += 3.6;
@@ -778,7 +872,6 @@ export function analyzeUrlClient(
   if (isSuspiciousTld) {
     logOdds += numKeywords >= 1 ? 1.7 : 1.0;
   }
-  const hostDigits = (host.match(/\d/g) || []).length;
   if (numKeywords >= 2) {
     logOdds += 1.2;
   } else if (hostKw >= 1 && hostHyphens >= 1) {
